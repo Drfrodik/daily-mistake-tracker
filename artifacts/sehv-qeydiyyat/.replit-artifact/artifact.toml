@@ -1,0 +1,31 @@
+kind = "data-app"
+previewPath = "/"
+title = "Səhv Qeydiyyat - May 2026"
+version = "1.0.0"
+id = "artifacts/sehv-qeydiyyat"
+router = "path"
+
+[[integratedSkills]]
+name = "data-visualization"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24468
+
+[services.development]
+run = "pnpm --filter @workspace/sehv-qeydiyyat run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/sehv-qeydiyyat", "run", "build" ]
+publicDir = "artifacts/sehv-qeydiyyat/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24468"
+BASE_PATH = "/"

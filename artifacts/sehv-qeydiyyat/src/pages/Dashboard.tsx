@@ -1,0 +1,553 @@
+import { useState, useRef } from "react";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  LineChart, Line, Legend,
+} from "recharts";
+import {
+  TITLE, XS_DATES, XASTE_XIDMETLERI, SIGORTA_DATES, SIGORTA, type PersonRow,
+} from "@/data/data";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+
+type Tab = "xaste" | "sigorta" | "xulase";
+
+function buildDayTotals(rows: PersonRow[], dates: string[]) {
+  return dates.map((d, i) => ({
+    tarix: d,
+    sayi: rows.reduce((s, r) => s + (r.gunler[i] ?? 0), 0),
+  }));
+}
+
+function buildPersonTotals(rows: PersonRow[]) {
+  return rows
+    .filter((r) => r.cem > 0)
+    .sort((a, b) => b.cem - a.cem)
+    .map((r) => ({ ad: r.ad.trim(), sayi: r.cem }));
+}
+
+const COLORS = [
+  "#1d4ed8","#0891b2","#059669","#d97706","#dc2626",
+  "#7c3aed","#db2777","#047857","#b45309","#1e40af",
+];
+
+function DayTable({ rows, dates }: { rows: PersonRow[]; dates: string[] }) {
+  const nonEmpty = rows.filter((r) => r.cem > 0);
+  const dayTotals = dates.map((_, i) => nonEmpty.reduce((s, r) => s + (r.gunler[i] ?? 0), 0));
+  return (
+    <div className="overflow-auto rounded-xl border border-slate-200 shadow-sm">
+      <table className="min-w-max w-full text-sm">
+        <thead>
+          <tr className="bg-slate-800 text-white">
+            <th className="sticky left-0 z-10 bg-slate-800 px-3 py-2 text-left font-semibold min-w-[180px]">
+              Ad və Soyad
+            </th>
+            {dates.map((d) => (
+              <th key={d} className="px-2 py-2 text-center font-semibold whitespace-nowrap">
+                {d}
+              </th>
+            ))}
+            <th className="px-3 py-2 text-center font-bold bg-slate-900">CƏM</th>
+          </tr>
+        </thead>
+        <tbody>
+          {nonEmpty.map((row, ri) => (
+            <tr key={ri} className={ri % 2 === 0 ? "bg-white" : "bg-slate-50"}>
+              <td className="sticky left-0 z-10 bg-inherit px-3 py-1.5 font-medium text-slate-800 whitespace-nowrap border-r border-slate-200">
+                {row.ad.trim()}
+              </td>
+              {row.gunler.map((v, di) => (
+                <td
+                  key={di}
+                  className={`px-2 py-1.5 text-center font-semibold ${
+                    v && v > 0
+                      ? v >= 3
+                        ? "bg-red-100 text-red-700"
+                        : "bg-amber-50 text-amber-700"
+                      : "text-slate-300"
+                  }`}
+                >
+                  {v ?? "—"}
+                </td>
+              ))}
+              <td className="px-3 py-1.5 text-center font-bold text-white bg-slate-700">
+                {row.cem}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="bg-slate-100 font-bold text-slate-700">
+            <td className="sticky left-0 z-10 bg-slate-100 px-3 py-2 border-r border-slate-200">
+              GÜNLÜK CƏM
+            </td>
+            {dayTotals.map((t, i) => (
+              <td key={i} className={`px-2 py-2 text-center ${t > 0 ? "text-slate-800" : "text-slate-300"}`}>
+                {t > 0 ? t : "—"}
+              </td>
+            ))}
+            <td className="px-3 py-2 text-center font-bold text-white bg-slate-800">
+              {nonEmpty.reduce((s, r) => s + r.cem, 0)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+function PersonBarChart({ rows }: { rows: PersonRow[] }) {
+  const data = buildPersonTotals(rows);
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <BarChart data={data} margin={{ top: 10, right: 20, left: 0, bottom: 80 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+        <XAxis
+          dataKey="ad"
+          tick={{ fontSize: 11, fill: "#475569" }}
+          angle={-35}
+          textAnchor="end"
+          interval={0}
+        />
+        <YAxis tick={{ fontSize: 12, fill: "#475569" }} allowDecimals={false} />
+        <Tooltip
+          contentStyle={{ borderRadius: 8, border: "1px solid #e2e8f0", fontSize: 13 }}
+          formatter={(v: number) => [`${v} səhv`, "Səhv sayı"]}
+        />
+        <Bar dataKey="sayi" radius={[4, 4, 0, 0]}>
+          {data.map((_, i) => (
+            <rect key={i} fill={COLORS[i % COLORS.length]} />
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+function DayLineChart({ rows, dates }: { rows: PersonRow[]; dates: string[] }) {
+  const data = buildDayTotals(rows, dates);
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <LineChart data={data} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+        <XAxis dataKey="tarix" tick={{ fontSize: 11, fill: "#475569" }} />
+        <YAxis tick={{ fontSize: 12, fill: "#475569" }} allowDecimals={false} />
+        <Tooltip
+          contentStyle={{ borderRadius: 8, border: "1px solid #e2e8f0", fontSize: 13 }}
+          formatter={(v: number) => [`${v} səhv`, "Günlük cəm"]}
+        />
+        <Line
+          type="monotone"
+          dataKey="sayi"
+          stroke="#1d4ed8"
+          strokeWidth={2.5}
+          dot={{ r: 5, fill: "#1d4ed8" }}
+          activeDot={{ r: 7 }}
+        />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+function SummarySection() {
+  const xTotal = XASTE_XIDMETLERI.reduce((s, r) => s + r.cem, 0);
+  const sTotal = SIGORTA.reduce((s, r) => s + r.cem, 0);
+
+  const combinedData = [
+    {
+      bolme: "Xəstə xidmətləri",
+      sayi: xTotal,
+      nefer: XASTE_XIDMETLERI.filter((r) => r.cem > 0).length,
+    },
+    {
+      bolme: "Sığorta",
+      sayi: sTotal,
+      nefer: SIGORTA.filter((r) => r.cem > 0).length,
+    },
+  ];
+
+  const xPersons = buildPersonTotals(XASTE_XIDMETLERI);
+  const sPersons = buildPersonTotals(SIGORTA);
+
+  return (
+    <div className="space-y-8">
+      <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
+        <StatCard label="Ümumi Xəstə xidmətləri" value={xTotal} color="blue" />
+        <StatCard label="Ümumi Sığorta" value={sTotal} color="teal" />
+        <StatCard label="Xəstə xidmətlərindəki işçi" value={xPersons.length} color="indigo" />
+        <StatCard label="Sığortadakı işçi" value={sPersons.length} color="violet" />
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+            May cəmi — Xəstə xidmətləri
+          </h3>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200">
+                <th className="text-left py-1.5 font-semibold text-slate-700">#</th>
+                <th className="text-left py-1.5 font-semibold text-slate-700">Ad və Soyad</th>
+                <th className="text-right py-1.5 font-semibold text-slate-700">Səhv sayı</th>
+              </tr>
+            </thead>
+            <tbody>
+              {xPersons.map((p, i) => (
+                <tr key={i} className="border-b border-slate-100">
+                  <td className="py-1.5 text-slate-400 text-xs">{i + 1}</td>
+                  <td className="py-1.5 text-slate-800">{p.ad}</td>
+                  <td className="py-1.5 text-right">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
+                        p.sayi >= 5
+                          ? "bg-red-100 text-red-700"
+                          : p.sayi >= 3
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-blue-100 text-blue-700"
+                      }`}
+                    >
+                      {p.sayi}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-slate-50">
+                <td colSpan={2} className="py-2 font-bold text-slate-700">CƏM</td>
+                <td className="py-2 text-right font-bold text-slate-900">{xTotal}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+            May cəmi — Sığorta
+          </h3>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200">
+                <th className="text-left py-1.5 font-semibold text-slate-700">#</th>
+                <th className="text-left py-1.5 font-semibold text-slate-700">Ad və Soyad</th>
+                <th className="text-right py-1.5 font-semibold text-slate-700">Səhv sayı</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sPersons.map((p, i) => (
+                <tr key={i} className="border-b border-slate-100">
+                  <td className="py-1.5 text-slate-400 text-xs">{i + 1}</td>
+                  <td className="py-1.5 text-slate-800">{p.ad}</td>
+                  <td className="py-1.5 text-right">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
+                        p.sayi >= 3
+                          ? "bg-red-100 text-red-700"
+                          : "bg-blue-100 text-blue-700"
+                      }`}
+                    >
+                      {p.sayi}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-slate-50">
+                <td colSpan={2} className="py-2 font-bold text-slate-700">CƏM</td>
+                <td className="py-2 text-right font-bold text-slate-900">{sTotal}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+        <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+          Bölmə müqayisəsi
+        </h3>
+        <ResponsiveContainer width="100%" height={220}>
+          <BarChart data={combinedData} margin={{ top: 10, right: 30, left: 0, bottom: 10 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis dataKey="bolme" tick={{ fontSize: 13, fill: "#475569" }} />
+            <YAxis tick={{ fontSize: 12, fill: "#475569" }} allowDecimals={false} />
+            <Tooltip
+              contentStyle={{ borderRadius: 8, fontSize: 13 }}
+              formatter={(v: number, name: string) => [
+                v,
+                name === "sayi" ? "Ümumi səhv" : "İşçi sayı",
+              ]}
+            />
+            <Legend formatter={(v) => (v === "sayi" ? "Ümumi səhv" : "İşçi sayı")} />
+            <Bar dataKey="sayi" fill="#1d4ed8" radius={[4, 4, 0, 0]} name="sayi" />
+            <Bar dataKey="nefer" fill="#0891b2" radius={[4, 4, 0, 0]} name="nefer" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: "blue" | "teal" | "indigo" | "violet";
+}) {
+  const styles = {
+    blue: "bg-blue-600",
+    teal: "bg-teal-600",
+    indigo: "bg-indigo-600",
+    violet: "bg-violet-600",
+  };
+  return (
+    <div className={`${styles[color]} rounded-xl p-5 text-white shadow-sm`}>
+      <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{label}</p>
+      <p className="text-4xl font-bold mt-1">{value}</p>
+    </div>
+  );
+}
+
+function exportExcel() {
+  const wb = XLSX.utils.book_new();
+
+  const xHeader = ["Ad və Soyad", ...XS_DATES, "May cəmi"];
+  const xRows = XASTE_XIDMETLERI.filter((r) => r.cem > 0).map((r) => [
+    r.ad.trim(),
+    ...r.gunler.map((v) => v ?? 0),
+    r.cem,
+  ]);
+  const xFooter = [
+    "GÜNLÜK CƏM",
+    ...XS_DATES.map((_, i) => XASTE_XIDMETLERI.reduce((s, r) => s + (r.gunler[i] ?? 0), 0)),
+    XASTE_XIDMETLERI.reduce((s, r) => s + r.cem, 0),
+  ];
+  const wsX = XLSX.utils.aoa_to_sheet([
+    ["May 2026 — Eyni gün fərqli Ambulator kartlarda səhv aparılmış qeydiyyatlar"],
+    ["Xəstə xidmətləri"],
+    xHeader,
+    ...xRows,
+    xFooter,
+  ]);
+  XLSX.utils.book_append_sheet(wb, wsX, "Xəstə xidmətləri");
+
+  const sHeader = ["Ad və Soyad", ...SIGORTA_DATES, "May cəmi"];
+  const sRows = SIGORTA.map((r) => [r.ad.trim(), ...r.gunler.map((v) => v ?? 0), r.cem]);
+  const sFooter = [
+    "GÜNLÜK CƏM",
+    ...SIGORTA_DATES.map((_, i) => SIGORTA.reduce((s, r) => s + (r.gunler[i] ?? 0), 0)),
+    SIGORTA.reduce((s, r) => s + r.cem, 0),
+  ];
+  const wsS = XLSX.utils.aoa_to_sheet([
+    ["May 2026 — Eyni gün fərqli Ambulator kartlarda səhv aparılmış qeydiyyatlar"],
+    ["Sığorta"],
+    sHeader,
+    ...sRows,
+    sFooter,
+  ]);
+  XLSX.utils.book_append_sheet(wb, wsS, "Sığorta");
+
+  const xSum = [["Ad və Soyad", "Bölmə", "May cəmi Səhv qeydiyyat"]];
+  XASTE_XIDMETLERI.filter((r) => r.cem > 0).forEach((r) =>
+    xSum.push([r.ad.trim(), "Xəstə xidmətləri", String(r.cem)])
+  );
+  SIGORTA.forEach((r) => xSum.push([r.ad.trim(), "Sığorta", String(r.cem)]));
+  const wsSum = XLSX.utils.aoa_to_sheet(xSum);
+  XLSX.utils.book_append_sheet(wb, wsSum, "Aylıq xülasə");
+
+  XLSX.writeFile(wb, "Sehv_Qeydiyyat_May_2026.xlsx");
+}
+
+function exportPDF() {
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a3" });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.text("May 2026 — Ambulator kartlarda sehv aparilmis qeydiyyatlar", 14, 16);
+
+  doc.setFontSize(10);
+  doc.text("Xeste xidmetleri", 14, 26);
+
+  const xHeader = ["Ad ve Soyad", ...XS_DATES, "CEM"];
+  const xBody = XASTE_XIDMETLERI.filter((r) => r.cem > 0).map((r) => [
+    r.ad.trim(),
+    ...r.gunler.map((v) => (v ? String(v) : "")),
+    String(r.cem),
+  ]);
+  xBody.push([
+    "GUNLUK CEM",
+    ...XS_DATES.map((_, i) =>
+      String(XASTE_XIDMETLERI.reduce((s, r) => s + (r.gunler[i] ?? 0), 0) || "")
+    ),
+    String(XASTE_XIDMETLERI.reduce((s, r) => s + r.cem, 0)),
+  ]);
+
+  autoTable(doc, {
+    head: [xHeader],
+    body: xBody,
+    startY: 30,
+    styles: { fontSize: 7, cellPadding: 1.5 },
+    headStyles: { fillColor: [30, 64, 175], textColor: 255, fontStyle: "bold" },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    didParseCell: (data) => {
+      if (data.row.index === xBody.length - 1) {
+        data.cell.styles.fillColor = [100, 116, 139];
+        data.cell.styles.textColor = 255;
+        data.cell.styles.fontStyle = "bold";
+      }
+    },
+  });
+
+  const afterX = (doc as any).lastAutoTable.finalY + 10;
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "bold");
+  doc.text("Sigorta", 14, afterX);
+
+  const sHeader = ["Ad ve Soyad", ...SIGORTA_DATES, "CEM"];
+  const sBody = SIGORTA.map((r) => [
+    r.ad.trim(),
+    ...r.gunler.map((v) => (v ? String(v) : "")),
+    String(r.cem),
+  ]);
+  sBody.push([
+    "GUNLUK CEM",
+    ...SIGORTA_DATES.map((_, i) =>
+      String(SIGORTA.reduce((s, r) => s + (r.gunler[i] ?? 0), 0) || "")
+    ),
+    String(SIGORTA.reduce((s, r) => s + r.cem, 0)),
+  ]);
+
+  autoTable(doc, {
+    head: [sHeader],
+    body: sBody,
+    startY: afterX + 4,
+    styles: { fontSize: 7, cellPadding: 1.5 },
+    headStyles: { fillColor: [8, 145, 178], textColor: 255, fontStyle: "bold" },
+    alternateRowStyles: { fillColor: [240, 253, 254] },
+    didParseCell: (data) => {
+      if (data.row.index === sBody.length - 1) {
+        data.cell.styles.fillColor = [100, 116, 139];
+        data.cell.styles.textColor = 255;
+        data.cell.styles.fontStyle = "bold";
+      }
+    },
+  });
+
+  doc.save("Sehv_Qeydiyyat_May_2026.pdf");
+}
+
+export default function Dashboard() {
+  const [tab, setTab] = useState<Tab>("xaste");
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "xaste", label: "Xəstə xidmətləri" },
+    { id: "sigorta", label: "Sığorta" },
+    { id: "xulase", label: "Aylıq xülasə" },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-slate-900 text-white px-6 py-5 shadow-lg">
+        <div className="max-w-[1400px] mx-auto flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 mb-1">
+              May 2026
+            </p>
+            <h1 className="text-xl font-bold leading-tight max-w-2xl">
+              Eyni gün fərqli Ambulator kartlarda səhv aparılmış qeydiyyatlar
+            </h1>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            <button
+              onClick={exportExcel}
+              className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 transition text-white text-sm font-semibold px-4 py-2 rounded-lg shadow"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              Excel
+            </button>
+            <button
+              onClick={exportPDF}
+              className="flex items-center gap-2 bg-red-700 hover:bg-red-600 transition text-white text-sm font-semibold px-4 py-2 rounded-lg shadow"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              PDF
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-[1400px] mx-auto px-4 py-6">
+        <div className="flex border-b border-slate-200 mb-6 gap-1">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`px-5 py-2.5 text-sm font-semibold rounded-t-lg transition border-b-2 -mb-px ${
+                tab === t.id
+                  ? "border-blue-600 text-blue-700 bg-white"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "xaste" && (
+          <div className="space-y-8">
+            <div>
+              <h2 className="text-base font-bold text-slate-700 mb-3">
+                Gün üzrə səhv qeydiyyat cədvəli
+              </h2>
+              <DayTable rows={XASTE_XIDMETLERI} dates={XS_DATES} />
+            </div>
+            <div className="grid md:grid-cols-2 gap-6">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+                  İşçi üzrə aylıq səhv sayı
+                </h3>
+                <PersonBarChart rows={XASTE_XIDMETLERI} />
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+                  Günlük ümumi səhv dinamikası
+                </h3>
+                <DayLineChart rows={XASTE_XIDMETLERI} dates={XS_DATES} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "sigorta" && (
+          <div className="space-y-8">
+            <div>
+              <h2 className="text-base font-bold text-slate-700 mb-3">
+                Gün üzrə səhv qeydiyyat cədvəli — Sığorta
+              </h2>
+              <DayTable rows={SIGORTA} dates={SIGORTA_DATES} />
+            </div>
+            <div className="grid md:grid-cols-2 gap-6">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+                  İşçi üzrə aylıq səhv sayı
+                </h3>
+                <PersonBarChart rows={SIGORTA} />
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wide mb-4">
+                  Günlük ümumi səhv dinamikası
+                </h3>
+                <DayLineChart rows={SIGORTA} dates={SIGORTA_DATES} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "xulase" && <SummarySection />}
+      </div>
+    </div>
+  );
+}
